@@ -1,5 +1,8 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
+import { useState } from "react";
 import { UploadZone } from "@/components/site/upload-zone";
+import { History } from "@/components/site/history";
+import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import { Sparkles, Shield, Zap } from "lucide-react";
 
 export const Route = createFileRoute("/tool")({
@@ -17,6 +20,8 @@ export const Route = createFileRoute("/tool")({
 });
 
 function ToolPage() {
+  const [activeTab, setActiveTab] = useState("upload");
+
   return (
     <section className="relative overflow-hidden">
       <div className="absolute inset-0 bg-gradient-mesh opacity-50" />
@@ -34,7 +39,18 @@ function ToolPage() {
         </div>
 
         <div className="mt-10 rounded-[28px] border border-border bg-background/70 p-3 shadow-elegant backdrop-blur-xl sm:p-4">
-          <UploadZone />
+          <Tabs value={activeTab} onValueChange={setActiveTab} className="w-full">
+            <TabsList className="grid w-full grid-cols-2 mb-6">
+              <TabsTrigger value="upload">Upload & Remove</TabsTrigger>
+              <TabsTrigger value="history">History</TabsTrigger>
+            </TabsList>
+            <TabsContent value="upload" className="mt-0">
+              <UploadZone />
+            </TabsContent>
+            <TabsContent value="history" className="mt-0">
+              <History />
+            </TabsContent>
+          </Tabs>
         </div>
 
         <div className="mt-8 grid gap-4 sm:grid-cols-3">

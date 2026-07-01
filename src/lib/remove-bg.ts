@@ -1,13 +1,13 @@
 /**
  * SnapCut AI — n8n webhook client.
  *
- * Set VITE_N8N_WEBHOOK_URL in your env to your n8n Production Webhook URL.
- * The webhook should accept a multipart/form-data POST with field `image`
- * and return JSON: { success: boolean, processedImage: string, error?: string }.
+ * Sends image in binary format to n8n Production Webhook URL.
+ * The webhook should accept binary image data (application/octet-stream)
+ * and return JSON: { url: string }.
  */
 
 export const WEBHOOK_URL =
-  (import.meta.env.VITE_N8N_WEBHOOK_URL as string | undefined) ?? "";
+  "https://yogrishi14.app.n8n.cloud/webhook/remove%20background";
 
 export interface RemoveBgResponse {
   success: boolean;
@@ -15,22 +15,66 @@ export interface RemoveBgResponse {
   error?: string;
 }
 
+export interface HistoryItem {
+  id: string;
+  originalImageUrl: string;
+  processedImageUrl: string;
+  timestamp: number;
+  fileName: string;
+}
+
+interface N8nResponse {
+  url: string;
+}
+
+const HISTORY_KEY = "snapcut-history";
+
+export function addToHistory(item: HistoryItem): void {
+  try {
+    const history = getHistory();
+    history.unshift(item); // Add to beginning
+    localStorage.setItem(HISTORY_KEY, JSON.stringify(history.slice(0, 50))); // Keep last 50
+  } catch (err) {
+    console.error("Failed to save to history:", err);
+  }
+}
+
+export function getHistory(): HistoryItem[] {
+  try {
+    const data = localStorage.getItem(HISTORY_KEY);
+    return data ? JSON.parse(data) : [];
+  } catch (err) {
+    console.error("Failed to load history:", err);
+    return [];
+  }
+}
+
+export function clearHistory(): void {
+  try {
+    localStorage.removeItem(HISTORY_KEY);
+  } catch (err) {
+    console.error("Failed to clear history:", err);
+  }
+}
+
 export async function removeBackground(file: File, onProgress?: (p: number) => void): Promise<RemoveBgResponse> {
   if (!WEBHOOK_URL) {
     throw new Error(
-      "Webhook not configured. Set VITE_N8N_WEBHOOK_URL to your n8n webhook URL.",
+      "Webhook URL not configured.",
     );
   }
 
-  const form = new FormData();
-  form.append("image", file, file.name);
-  form.append("filename", file.name);
+  // Read file as binary data
+  const fileBuffer = await file.arrayBuffer();
 
   // XHR is used to get real upload progress events.
   return new Promise<RemoveBgResponse>((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     xhr.open("POST", WEBHOOK_URL);
     xhr.responseType = "json";
+    
+    // Set header to indicate binary image data
+    xhr.setRequestHeader("Content-Type", file.type || "application/octet-stream");
 
     xhr.upload.onprogress = (e) => {
       if (e.lengthComputable && onProgress) {
@@ -46,24 +90,44 @@ export async function removeBackground(file: File, onProgress?: (p: number) => v
         reject(new Error(`Webhook returned ${xhr.status}`));
         return;
       }
-      const data = (xhr.response ?? {}) as RemoveBgResponse;
-      if (!data.success || !data.processedImage) {
-        reject(new Error(data.error ?? "Processing failed"));
+      const data = (xhr.response ?? {}) as N8nResponse;
+      if (!data.url) {
+        reject(new Error("Processing failed: no URL in response"));
         return;
       }
-      resolve(data);
+      resolve({
+        success: true,
+        processedImage: data.url,
+      });
     };
 
-    xhr.send(form);
+    // Send binary data
+    xhr.send(fileBuffer);
   });
 }
 
 export function downloadImage(url: string, filename = "snapcut-result.png") {
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = filename;
-  a.rel = "noopener";
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
+  try {
+    const xhr = new XMLHttpRequest();
+    xhr.responseType = "blob";
+    xhr.onload = () => {
+      const blob = xhr.response;
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = filename;
+      a.rel = "noopener";
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(a.href);
+    };
+    xhr.onerror = () => {
+      throw new Error("Failed to download image");
+    };
+    xhr.open("GET", url);
+    xhr.send();
+  } catch (err) {
+    console.error("Download error:", err);
+    throw err;
+  }
 }

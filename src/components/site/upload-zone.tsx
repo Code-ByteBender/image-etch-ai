@@ -1,10 +1,10 @@
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useRef, useState, useEffect } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { UploadCloud, Loader2, Download, RotateCcw, Sparkles, ImageIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Progress } from "@/components/ui/progress";
 import { toast } from "sonner";
-import { removeBackground, downloadImage, WEBHOOK_URL } from "@/lib/remove-bg";
+import { removeBackground, downloadImage, addToHistory } from "@/lib/remove-bg";
 import { BeforeAfter } from "./before-after";
 
 const ACCEPT = ["image/png", "image/jpeg", "image/jpg", "image/webp"];
@@ -15,6 +15,7 @@ type Status = "idle" | "uploading" | "processing" | "done" | "error";
 export function UploadZone() {
   const inputRef = useRef<HTMLInputElement>(null);
   const [dragOver, setDragOver] = useState(false);
+  const dragCounter = useRef(0);
   const [file, setFile] = useState<File | null>(null);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [resultUrl, setResultUrl] = useState<string | null>(null);
@@ -53,6 +54,16 @@ export function UploadZone() {
       });
       setResultUrl(res.processedImage!);
       setStatus("done");
+      
+      // Save to history
+      addToHistory({
+        id: `${Date.now()}`,
+        originalImageUrl: url,
+        processedImageUrl: res.processedImage!,
+        timestamp: Date.now(),
+        fileName: f.name,
+      });
+      
       toast.success("Background removed!");
     } catch (err) {
       setStatus("error");
@@ -63,6 +74,7 @@ export function UploadZone() {
   const onDrop = useCallback(
     (e: React.DragEvent<HTMLDivElement>) => {
       e.preventDefault();
+      dragCounter.current = 0;
       setDragOver(false);
       const f = e.dataTransfer.files?.[0];
       if (f) void handleFile(f);
@@ -70,16 +82,63 @@ export function UploadZone() {
     [handleFile],
   );
 
+  const onDragEnter = useCallback((e: React.DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    dragCounter.current += 1;
+    setDragOver(true);
+  }, []);
+
+  const onDragLeave = useCallback((e: React.DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    dragCounter.current -= 1;
+    if (dragCounter.current <= 0) {
+      dragCounter.current = 0;
+      setDragOver(false);
+    }
+  }, []);
+
+  // Support pasting images from clipboard anywhere while the app is focused.
+  useEffect(() => {
+    const handlePaste = (e: ClipboardEvent) => {
+      const items = e.clipboardData?.items;
+      if (!items) return;
+      for (let i = 0; i < items.length; i++) {
+        const item = items[i];
+        if (item.type.startsWith("image/")) {
+          const blob = item.getAsFile();
+          if (blob) {
+            const file = new File([blob], `pasted-image.${blob.type.split("/")[1] || "png"}`, { type: blob.type });
+            void handleFile(file);
+            e.preventDefault();
+            return;
+          }
+        }
+      }
+    };
+    window.addEventListener("paste", handlePaste as EventListener);
+    return () => window.removeEventListener("paste", handlePaste as EventListener);
+  }, [handleFile]);
+
+  // Allow dropping to the window (helpful if drop occurs outside the exact box)
+  useEffect(() => {
+    const onWindowDragOver = (e: DragEvent) => e.preventDefault();
+    const onWindowDrop = (e: DragEvent) => {
+      // only handle files dropped to the window; ignore if no files
+      if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+        const f = e.dataTransfer.files[0];
+        void handleFile(f);
+      }
+    };
+    window.addEventListener("dragover", onWindowDragOver);
+    window.addEventListener("drop", onWindowDrop);
+    return () => {
+      window.removeEventListener("dragover", onWindowDragOver);
+      window.removeEventListener("drop", onWindowDrop);
+    };
+  }, [handleFile]);
+
   return (
     <div className="w-full">
-      {!WEBHOOK_URL && (
-        <div className="mb-4 rounded-xl border border-border bg-muted/60 px-4 py-3 text-sm text-muted-foreground">
-          <span className="font-medium text-foreground">Heads up:</span>{" "}
-          Set <code className="rounded bg-background px-1 py-0.5">VITE_N8N_WEBHOOK_URL</code> to your
-          n8n production webhook URL to enable processing.
-        </div>
-      )}
-
       <AnimatePresence mode="wait">
         {status === "idle" && (
           <motion.div
@@ -94,8 +153,9 @@ export function UploadZone() {
               tabIndex={0}
               onClick={() => inputRef.current?.click()}
               onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && inputRef.current?.click()}
+              onDragEnter={onDragEnter}
               onDragOver={(e) => { e.preventDefault(); setDragOver(true); }}
-              onDragLeave={() => setDragOver(false)}
+              onDragLeave={onDragLeave}
               onDrop={onDrop}
               className={`group relative grid cursor-pointer place-items-center overflow-hidden rounded-3xl border-2 border-dashed p-10 text-center transition-all sm:p-16 ${
                 dragOver
@@ -184,7 +244,14 @@ export function UploadZone() {
               <Button
                 size="lg"
                 className="bg-gradient-brand text-primary-foreground shadow-elegant hover:opacity-95"
-                onClick={() => downloadImage(resultUrl, `snapcut-${file?.name?.replace(/\.[^.]+$/, "") ?? "image"}.png`)}
+                onClick={() => {
+                  try {
+                    downloadImage(resultUrl, `snapcut-${file?.name?.replace(/\.[^.]+$/, "") ?? "image"}.png`);
+                    toast.success("Download started!");
+                  } catch (err) {
+                    toast.error(err instanceof Error ? err.message : "Failed to download");
+                  }
+                }}
               >
                 <Download className="mr-2 h-4 w-4" /> Download Transparent PNG
               </Button>

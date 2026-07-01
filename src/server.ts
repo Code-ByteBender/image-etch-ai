@@ -18,6 +18,34 @@ async function getServerEntry(): Promise<ServerEntry> {
   return serverEntryPromise;
 }
 
+async function handleLocalWebhook(request: Request): Promise<Response> {
+  if (request.method !== "POST") {
+    return new Response(JSON.stringify({ success: false, error: "Method not allowed" }), {
+      status: 405,
+      headers: { "content-type": "application/json" },
+    });
+  }
+
+  const formData = await request.formData();
+  const file = formData.get("image") as Blob | null;
+  if (!file || !(file instanceof Blob)) {
+    return new Response(JSON.stringify({ success: false, error: "No file uploaded" }), {
+      status: 400,
+      headers: { "content-type": "application/json" },
+    });
+  }
+
+  const arrayBuffer = await file.arrayBuffer();
+  const base64 = Buffer.from(arrayBuffer).toString("base64");
+  const mimeType = (file as any).type || "application/octet-stream";
+  const dataUrl = `data:${mimeType};base64,${base64}`;
+
+  return new Response(JSON.stringify({ success: true, processedImage: dataUrl }), {
+    status: 200,
+    headers: { "content-type": "application/json" },
+  });
+}
+
 // h3 swallows in-handler throws into a normal 500 Response with body
 // {"unhandled":true,"message":"HTTPError"} — try/catch alone never fires for those.
 async function normalizeCatastrophicSsrResponse(response: Response): Promise<Response> {
@@ -40,6 +68,11 @@ async function normalizeCatastrophicSsrResponse(response: Response): Promise<Res
 export default {
   async fetch(request: Request, env: unknown, ctx: unknown) {
     try {
+      const url = new URL(request.url);
+      if (url.pathname === "/webhook") {
+        return await handleLocalWebhook(request);
+      }
+
       const handler = await getServerEntry();
       const response = await handler.fetch(request, env, ctx);
       return await normalizeCatastrophicSsrResponse(response);
